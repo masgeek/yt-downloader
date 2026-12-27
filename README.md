@@ -15,11 +15,78 @@ Only download content you have the right to download.
 
 ```
 poetry install
-poetry run yt-downloader URL                  # best quality, into downloads/
-poetry run yt-downloader URL -q 1080p         # prefer at most 1080p
-poetry run yt-downloader PLAYLIST_URL         # every item, in a folder named after the playlist
-poetry run yt-downloader VIDEO_URL --playlist # whole playlist when the URL has both v= and list=
-poetry run yt-downloader URL -o D:\Videos     # choose the output folder
+scoop shim add ytd (Resolve-Path .venv\Scripts\python.exe).Path '--' -m yt_downloader   # PowerShell, once
 ```
+
+The shim makes `ytd` available in every shell, without `poetry run`. Without Scoop, use
+`poetry run yt-downloader` instead of `ytd`.
+
+```
+ytd                          # everything in urls.txt, up to 1080p, into downloads/
+ytd URL                      # one video
+ytd PLAYLIST_URL             # every item, in a folder named after the playlist
+ytd URL --no-playlist        # only the video when the URL has both v= and list=
+ytd URL -q best              # highest quality available
+ytd --file talks.txt -j 5    # another file, 5 videos at a time
+ytd URL -o D:\Videos         # choose the output folder
+```
+
+`urls.txt` and `downloads/` are looked up in the folder you run the command from. A URL file
+holds one video or playlist URL per line. Blank lines and `#` comments are ignored:
+
+```
+# Talks
+https://www.youtube.com/watch?v=aqz-KE-bpKQ
+https://www.youtube.com/playlist?list=PLAYLIST_ID
+```
+
+Three videos download at once by default, including items of the same playlist. YouTube may
+throttle or block you if `-j` is set high. To go easier on it, each parallel download waits 5
+seconds between videos; change that with `--pause 15`, or `--pause 0` for none.
+Connections are closed after each video, and page requests are spaced a second apart. If YouTube
+starts blocking requests, the run stops instead of trying the rest. For very long playlists, use
+`ytd -j 1 --pause 30`.
+
+Long playlist and video names are shortened when needed to fit Windows' 260-character path limit.
+
+While downloading, each active video shows its own progress bar, speed and time left, with the
+overall count above. Video and audio are fetched separately, so each has its own percentage.
+
+**Allowed channels:** only videos from the channels in
+[`src/yt_downloader/channels.toml`](src/yt_downloader/channels.toml) are downloaded, whatever the
+link. Add or remove channels there by `@handle` or channel ID. Videos from other channels, including
+those inside playlists, are left out and counted as "not allowed".
+
+**Newest videos:** `ytd --latest 5` checks every allowed channel and downloads its five newest
+videos into a folder named after the channel, skipping any already downloaded. It covers each
+channel's Videos tab, not Shorts or live streams.
+
+To do that every day, register a Windows scheduled task (run it again to change the time):
+
+```
+pwsh scripts/schedule-daily.ps1 -At 19:00
+Start-ScheduledTask ytd-latest                          # run it now
+Unregister-ScheduledTask ytd-latest -Confirm:$false     # stop doing it
+```
+
+The task runs in the background while you are signed in, one video at a time with two-minute pauses.
+If the computer was off or asleep, it runs when it is next available. Results are in the logs.
+
+**Format:** finished videos are `.mkv`. The original streams are copied, not re-encoded, so there is
+no quality loss. Without ffmpeg, files keep the format YouTube provides.
+
+**Resuming:** press Ctrl+C to stop, then run the same command again. Partial files continue
+where they left off.
+
+**No duplicates:** finished videos are recorded in a SQLite database,
+`.yt-downloader/history.db` in your home folder, with their title, link, original location and
+date. Recorded videos are skipped from then on, wherever you run the command and even if the
+file is moved, renamed or deleted. Use `--force` to download them again.
+
+**Logs:** messages go to stderr, and each run also writes a detailed log to `.yt-downloader/logs`
+in your home folder. The log's path is shown if anything fails, and the latest 20 are kept. Add
+`-v` to see the detailed output on stderr as well.
+
+Only one run at a time can download into a folder.
 
 If YouTube downloads start failing, update yt-dlp first: `poetry update yt-dlp`.

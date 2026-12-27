@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Command-line YouTube downloader built on yt-dlp"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["yt-dlp[default] (>=2026.12.12,<2027.0.0)"]
+dependencies = ["yt-dlp[default] (>=2026.12.12,<2027.0.0)", "rich (>=15.0.0,<16.0.0)"]
 
 [project.scripts]
 yt-downloader = "yt_downloader.cli:main"

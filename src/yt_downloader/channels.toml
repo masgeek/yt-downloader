@@ -1,0 +1,14 @@
+# Only videos from these YouTube channels are downloaded.
+# Add a channel by its @handle, as shown on its YouTube page, or its ID (UC...).
+channels = [
+    "@msrachel",            # Ms Rachel - Toddler Learning Videos
+
+    # Skyship Entertainment
+    "@SuperSimpleSongs",    # Super Simple Songs - Kids Songs
+    "@SuperSimpleTV",       # Super Simple TV: Bumble Nums, Carl's Car Wash and other shows
+    "@SuperSimpleABCs",     # Super Simple ABCs
+    "@SuperSimpleEspanol",  # Super Simple Español
+    "@BumbleNums",          # The Bumble Nums
+    "@CarlsCarWash",        # Carl's Car Wash
+    "@NoodleAndPals",       # Noodle & Pals
+]

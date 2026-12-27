@@ -17,25 +17,50 @@ poetry run ruff check .
 poetry run ruff format .
 ```
 
+On the developer's machine `ytd` is a Scoop shim for `.venv/Scripts/python.exe -m yt_downloader`. It avoids Poetry's `.cmd` launcher, which breaks on `&` in URLs. The install is editable, so it always runs the working copy.
+
 If YouTube extraction breaks, try `poetry update yt-dlp` before changing code: YouTube changes often and yt-dlp releases follow.
 
 ## Architecture
 
 A thin CLI over the yt-dlp Python API (not its command line):
 
-- `cli.py` parses arguments into a `DownloadOptions`, warns when ffmpeg is missing, and maps failures to exit codes.
-- `downloader.py` turns `DownloadOptions` into a yt-dlp options dict in `build_ydl_options`, then runs it in `download`. A new feature normally means a CLI flag, a `DownloadOptions` field and a change to `build_ydl_options`.
+- `cli.py` parses arguments and the optional URL file into a URL list and a `DownloadOptions`.
+- `jobs.py` expands URLs into one `Job` per video, following playlists and channel tabs without extracting each item. This is what lets items of one playlist download in parallel.
+- `downloader.py` runs the jobs in a thread pool. `build_ydl_options` maps `DownloadOptions` to yt-dlp options; a new feature normally means a CLI flag, a `DownloadOptions` field and a change there.
+- `history.py` stores finished downloads in SQLite, opening a connection per operation because threads cannot share one.
+- `logs.py` sets up the `yt_downloader` logger with two handlers: stderr (INFO, or DEBUG with `-v`) and one file per run in `~/.yt-downloader/logs`, which always has yt-dlp's debug output and ffmpeg's errors. Look there first when a download fails.
+- `display.py` shows live progress bars with `rich` on stderr and acts as yt-dlp's logger. Report through `logger`, never `print`: rich replaces `sys.stderr` while the bars are shown, so log lines appear above them.
 
 `build_ydl_options` is pure: ffmpeg availability is passed in as an argument, so tests don't depend on the machine.
+
+Threading rules:
+
+- Each job creates its own `YoutubeDL`, which is not thread-safe.
+- Jobs are deduplicated by video (`Job.key`) before starting, so two threads never write the same file.
+- Each run holds a lock on `<output-dir>/.ytd.lock`. yt-dlp does not lock files on Windows, and two runs writing the same `.part` file silently corrupt it. Never start a test download into a folder the user is downloading into.
+- A failed merge means damaged parts: they are deleted and the video is downloaded again, once.
+- Ctrl+C sets an event that the progress hook checks, which stops transfers but keeps `.part` files.
 
 Behaviour that isn't obvious from the code:
 
 - **ffmpeg decides the available quality.** YouTube serves higher resolutions as separate video and audio streams. Without ffmpeg to merge them, the format falls back to pre-merged files, often 360p, whatever `--quality` says.
+- **Finished files are MKV when ffmpeg is available**, by stream copy: merged directly to MKV, or remuxed if the video came as one file.
 - **`--quality` is a preference, not a hard cap.** It uses `format_sort`, so a video with nothing at or below the limit still downloads at the closest resolution.
-- **Playlist URLs always download in full.** `--playlist` only matters for URLs containing both `v=` and `list=`.
+- **With no URL and no `--file`, `urls.txt` in the current folder is used.** It is gitignored, as are downloads.
+- **Playlist URLs always download in full.** So do URLs containing both `v=` and `list=`, unless `--no-playlist` is given.
+- **Finished videos are tracked in SQLite, in `~/.yt-downloader/history.db`**, shared by all output folders. A recorded video is skipped even if its file is gone or another quality is requested; `--force` overrides this. yt-dlp gets the known IDs as a `download_archive` set and adds each video it completes, which is how `_download` knows what to record.
+- **`<output-dir>/.downloaded.txt` is the old tracking file.** It is imported at startup and never written.
+- **The Python API lacks some command-line defaults**, such as retries, so `build_ydl_options` sets them.
+- **Jobs carry the playlist fields themselves** (`Job.extra_info`), because yt-dlp only sees single videos. It clears `playlist_index` unless `playlist` is also set.
 - **One output template covers videos and playlists.** The playlist folder and index expand to nothing for single videos. yt-dlp's automatic index padding doesn't apply inside `&{}` replacements, hence the explicit `{:03d}`.
+- **Names are shortened to fit Windows' 260-character path limit.** `output_template` works out the room left by the output folder and playlist name, so names that fit stay unchanged and partial files still resume.
+- **`--pause` waits in each worker between videos**, not before its first and not before YouTube videos already in the history.
+- **Only channels in `src/yt_downloader/channels.toml` are allowed.** Matching uses the @handle or channel ID, never the display name, which anyone can copy. Playlist entries that name another channel are dropped without a request; the rest are checked by yt-dlp's `match_filter` after extraction, where an unknown channel is refused. The CLI always loads the list; `DownloadOptions.channels=None` (any channel) is for tests.
+- **`--latest N` takes its URLs from the channel list**, not `urls.txt`. Files get no index, because positions change with every new video. `scripts/schedule-daily.ps1` runs it daily as the Windows task `ytd-latest`, with `pythonw.exe`, where `sys.stderr` is `None`: only the log file shows what happened.
+- **A block stops the whole run.** Errors matching `BLOCK_SIGNS` (HTTP 429, bot checks) cancel the remaining jobs, because retrying would prolong the block.
 - **A JavaScript runtime is required for YouTube.** yt-dlp enables only Deno by default; this project also enables Node.
 
 ## Tests
 
-Tests never touch the network. Format selection and output paths run through a real `YoutubeDL` with a made-up info dict, so they check yt-dlp's actual behaviour rather than the option strings. CLI tests replace `cli.download`.
+Tests never touch the internet. `test_downloader.py` runs a real `YoutubeDL` on a made-up info dict, so it checks yt-dlp's actual behaviour rather than the option strings. `test_download.py` downloads from a local HTTP server to cover resuming, tracking and failures. CLI tests replace `cli.download`. Tests that build a `Downloader` must set `history_path`, or they write to the real history.
