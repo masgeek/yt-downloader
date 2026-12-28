@@ -9,6 +9,7 @@ from pathlib import Path
 from yt_dlp.utils import read_batch_urls
 
 from yt_downloader import channels, logs
+from yt_downloader.copying import copy_new
 from yt_downloader.downloader import (
     DEFAULT_MAX_HEIGHT,
     DEFAULT_PAUSE,
@@ -18,6 +19,8 @@ from yt_downloader.downloader import (
     has_ffmpeg,
     partial_jobs,
 )
+from yt_downloader.history import History
+from yt_downloader.jobs import POPULAR_POOL
 from yt_downloader.logs import logger
 
 DEFAULT_URL_FILE = Path("urls.txt")
@@ -63,7 +66,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--latest",
         type=positive_int,
         metavar="N",
-        help="instead of URLs, check every allowed channel and download its N newest videos",
+        help="instead of URLs, check every allowed channel and download its N newest videos "
+        "that were not downloaded before",
+    )
+    parser.add_argument(
+        "--popular",
+        action="store_true",
+        help=f"with --latest, choose from each channel's {POPULAR_POOL} newest new videos those "
+        "with the most views and longest runtimes",
+    )
+    parser.add_argument(
+        "--copy-to",
+        type=Path,
+        metavar="FOLDER",
+        help="copy finished videos to a folder on another device, each only once even if deleted "
+        "there later; downloads first only if given a URL, --file or --latest",
     )
     parser.add_argument(
         "-q",
@@ -133,7 +150,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     no_urls = ""
     if args.latest and (urls or url_file):
         parser.error("--latest checks the allowed channels, so it takes no URL or --file")
-    if not urls and not url_file and not args.latest:
+    if args.popular and not args.latest:
+        parser.error("--popular needs --latest")
+    if args.copy_to and args.copy_to.resolve().is_relative_to(args.output_dir.resolve()):
+        parser.error("--copy-to must be outside the output folder")
+    copy_only = args.copy_to and not (urls or url_file or args.latest)
+    if not urls and not url_file and not args.latest and not copy_only:
         if not DEFAULT_URL_FILE.is_file():
             no_urls = f"there is no {DEFAULT_URL_FILE} in this folder"
         else:
@@ -160,9 +182,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         force=args.force,
         pause=args.pause,
         latest=args.latest,
+        popular=args.popular,
         channels=allowed_channels,
     )
-    if no_urls and not partial_jobs(options):
+    if no_urls and not args.copy_to and not partial_jobs(options):
         return nothing_to_do(no_urls)
     if sys.stderr:  # None under pythonw.exe, which the daily task uses.
         logs.start_stderr(logging.DEBUG if args.verbose else logging.INFO)
@@ -171,9 +194,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.debug("%s, urls=%s", options, urls)
         if url_file:
             logger.info("read %d URLs from %s", len(file_urls), url_file)
-        if not has_ffmpeg():
+        if not copy_only and not has_ffmpeg():
             logger.warning("ffmpeg not found; limited to pre-merged formats, often 360p on YouTube")
-        exit_code = download(urls, options)
+        exit_code = 0 if copy_only else download(urls, options)
+        if args.copy_to:
+            history = History(options.history_path)
+            failed = copy_new(
+                args.output_dir, args.copy_to, history, allowed_channels, force=args.force
+            )
+            exit_code = exit_code or failed
         if exit_code:
             logger.info("details: %s", log_path)
         return exit_code

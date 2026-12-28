@@ -51,6 +51,7 @@ class DownloadOptions:
     force: bool = False
     pause: float = DEFAULT_PAUSE
     latest: int | None = None  # Take only this many videos from each URL, a channel tab.
+    popular: bool = False  # Of the newest, prefer the most viewed and longest.
     history_path: Path = history.DEFAULT_PATH
     channels: Channels | None = None  # None allows any; the command line always sets it.
 
@@ -141,6 +142,7 @@ class Downloader:
         self._cancelled = threading.Event()
         self._worker = threading.local()
         self._blocked = False
+        self._tried: set[str] = set()  # Partial downloads this run already dealt with.
         self._counts = {"downloaded": 0, "skipped": 0, "not allowed": 0, "failed": 0}
 
     def run(self, urls: list[str]) -> int:
@@ -173,8 +175,8 @@ class Downloader:
                 logger.info("finishing %d partial downloads first", len(unfinished))
                 self._run_jobs(executor, unfinished)
             if not self._blocked:
-                tried = {job.key for job in unfinished}
-                jobs = [job for job in self._collect_jobs(urls) if job.key not in tried]
+                self._tried = {job.key for job in unfinished}
+                jobs = [job for job in self._collect_jobs(urls) if job.key not in self._tried]
                 self._run_jobs(executor, jobs)
         except KeyboardInterrupt:
             self._cancelled.set()
@@ -204,7 +206,7 @@ class Downloader:
         channels = self._options.channels
         if not channels:
             return jobs
-        refused = self._history.refused_channels()
+        refused = self._history.refused()
         allowed = []
         for job in jobs:
             if channels.rule_out({**refused.get(job.key, {}), **job.listed}):
@@ -218,19 +220,30 @@ class Downloader:
         jobs: dict[str, Job] = {}
         ruled_out: set[str] = set()
         channels = self._options.channels
-        refused = self._history.refused_channels()
+        refused = self._history.refused()
+
+        def is_allowed(job: Job) -> bool:
+            # Checked again rather than trusted, since the lists may have changed.
+            listed = {**refused.get(job.key, {}), **job.listed}
+            if channels and channels.rule_out(listed):
+                ruled_out.add(job.key)
+                logger.debug("not allowed: %s %s", job.url, listed)
+                return False
+            return True
+
+        def is_new(job: Job) -> bool:
+            return not self._is_known(job) and job.key not in self._tried and is_allowed(job)
+
         with YoutubeDL(self._ydl_options) as ydl:
             for url in urls:
                 try:
-                    count = self._options.latest
-                    for job in latest(ydl, url, count) if count else expand(ydl, url):
-                        # Checked again rather than trusted, since the lists may have changed.
-                        listed = {**refused.get(job.key, {}), **job.listed}
-                        if channels and channels.rule_out(listed):
-                            ruled_out.add(job.key)
-                            logger.debug("not allowed: %s %s", job.url, listed)
-                        else:
-                            jobs.setdefault(job.key, job)
+                    if count := self._options.latest:
+                        # Known videos must not count, or a run would find nothing to do.
+                        found = latest(ydl, url, count, is_new, popular=self._options.popular)
+                    else:
+                        found = filter(is_allowed, expand(ydl, url))
+                    for job in found:
+                        jobs.setdefault(job.key, job)
                 except YoutubeDLError as error:
                     self._fail(url, error)
                     if self._blocked:
@@ -257,6 +270,8 @@ class Downloader:
             self._history.add_refused(job.key, info)
             if word := channels.blocked_word(info):
                 refusal = f"blocked word: {word}"
+            elif language := channels.wrong_language(info):
+                refusal = f"language: {language}"
             else:
                 refusal = info.get("channel") or info.get("uploader_id") or "unknown channel"
             return f"not allowed: {refusal}"

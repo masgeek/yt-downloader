@@ -7,11 +7,15 @@ channels = [
     "@SuperSimpleSongs",    # Super Simple Songs - Kids Songs
     "@SuperSimpleTV",       # Super Simple TV: Bumble Nums, Carl's Car Wash and other shows
     "@SuperSimpleABCs",     # Super Simple ABCs
-    "@SuperSimpleEspanol",  # Super Simple Español
     "@BumbleNums",          # The Bumble Nums
     "@CarlsCarWash",        # Carl's Car Wash
     "@NoodleAndPals",       # Noodle & Pals
+    "@FirstToons",          # Watch all the best car cartoons for kids and learning video
 ]
+
+# Only videos spoken or sung in these languages are downloaded. YouTube does not state a language for
+# every video, such as some with only music; those are allowed. Remove the line to allow any language.
+languages = ["en"]
 
 # Videos from these channels are never downloaded, even if the channel is also listed above.
 # Give both the @handle and the ID: YouTube's playlists do not always show the handle.
@@ -22,7 +26,11 @@ blocked = [
 # Videos with any of these words or phrases in the title are never downloaded, whatever the channel.
 # Capitals, spaces and punctuation do not matter: "Peppa Pig" also blocks "PEPPA-PIG" and "#peppapig".
 blocked_words = [
-    "Peppa Pig",
+    "Peppa Pig", "Peppa", "PeppaPigOfficial",
+
+    # Titles in other languages, because YouTube often states no language for songs
+    "canciones", "canción", "villancicos", "español", "para niños",
+    "músicas infantis", "português", "comptines", "chansons", "kinderlieder", "canzoni",
 
     # Likely to overstimulate a 2-year-old: hype, speed and noise
     "crazy", "insane", "extreme", "epic", "hyper", "chaos", "madness",

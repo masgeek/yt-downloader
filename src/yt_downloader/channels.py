@@ -1,4 +1,4 @@
-"""The rules for which videos may be downloaded: channels, and words in titles."""
+"""The rules for which videos may be downloaded: channels, languages and words in titles."""
 
 import re
 import tomllib
@@ -34,8 +34,13 @@ class _Matcher:
 
 class Channels:
     def __init__(
-        self, allowed: list[str], blocked: Sequence[str] = (), blocked_words: Sequence[str] = ()
+        self,
+        allowed: list[str],
+        blocked: Sequence[str] = (),
+        blocked_words: Sequence[str] = (),
+        languages: Sequence[str] = (),
     ) -> None:
+        self._languages = set(languages)
         self._blocked_words = {phrase: _phrase_pattern(phrase) for phrase in blocked_words}
         self._allowed = _Matcher(allowed)
         self._blocked = _Matcher(blocked)
@@ -57,8 +62,20 @@ class Channels:
             (p for p, pattern in self._blocked_words.items() if pattern.search(title)), None
         )
 
+    def wrong_language(self, info: dict[str, Any]) -> str | None:
+        """Return the video's language if it is known and not an allowed one."""
+        if not self._languages:
+            return None
+        # Such as "en-US", or "en+es" when yt-dlp merges several streams.
+        codes = filter(None, (info.get("language") or "").split("+"))
+        return next((c for c in codes if c.split("-")[0].lower() not in self._languages), None)
+
     def _is_blocked(self, info: dict[str, Any]) -> bool:
-        return self._blocked.matches(info) or self.blocked_word(info) is not None
+        return (
+            self._blocked.matches(info)
+            or self.blocked_word(info) is not None
+            or self.wrong_language(info) is not None
+        )
 
     def rule_out(self, info: dict[str, Any]) -> bool:
         """Check a playlist entry, which may lack the details needed to decide."""
@@ -88,4 +105,10 @@ def load(path: Path = DEFAULT_PATH) -> Channels:
         # Without a letter or digit, it would match every title.
         if not isinstance(word, str) or not re.search(r"[^\W_]", word):
             raise ValueError(f"{word!r} is not a word or phrase")
-    return Channels(allowed, blocked, words)
+    languages = config.get("languages", [])
+    if not isinstance(languages, list):
+        raise ValueError("languages must be a list")
+    for code in languages:
+        if not isinstance(code, str) or not re.fullmatch(r"[a-z]{2,3}", code):
+            raise ValueError(f'{code!r} is not a language code such as "en"')
+    return Channels(allowed, blocked, words, languages)

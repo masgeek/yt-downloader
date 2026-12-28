@@ -1,7 +1,7 @@
 """Expand URLs into single-video jobs, so playlist items can download in parallel."""
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from itertools import islice
 from pathlib import Path
@@ -11,6 +11,8 @@ from yt_dlp import YoutubeDL
 from yt_dlp.extractor.youtube import YoutubeIE
 
 WATCH_URL = "https://www.youtube.com/watch?v={}"
+# How many of a channel's newest videos compete when the popular ones are preferred.
+POPULAR_POOL = 30
 
 # What yt-dlp leaves behind, such as "Title [id].f399.mp4.part". A stream that finished but was
 # never merged has no ".part".
@@ -44,16 +46,54 @@ def expand(ydl: YoutubeDL, url: str, ie_key: str | None = None) -> Iterator[Job]
         yield from _from_result(ydl, result, url)
 
 
-def latest(ydl: YoutubeDL, url: str, count: int) -> Iterator[Job]:
-    """Yield the first videos of a channel tab, which lists the newest first."""
+def latest(
+    ydl: YoutubeDL,
+    url: str,
+    count: int,
+    wanted: Callable[[Job], bool] = lambda job: True,
+    *,
+    popular: bool = False,
+) -> Iterator[Job]:
+    """Yield the first wanted videos of a channel tab, which lists the newest first.
+
+    With popular, yield those with the most views and longest runtimes among the first wanted ones.
+    """
     result = ydl.extract_info(url, download=False, process=False)
     name = result.get("channel") or result.get("title")
     # No index: positions change with every new video. The folder is named after the channel.
     extra_info = {"playlist": name, "playlist_id": result.get("id"), "playlist_title": name}
+    candidates = (
+        (entry, replace(job, extra_info=extra_info))
+        for entry in result["entries"]
+        if entry and _is_watchable(entry)
+        for job in _from_result(ydl, entry, url)
+        if wanted(job)
+    )
     # Entries load page by page, so stopping early saves requests.
-    for entry in islice(filter(None, result["entries"]), count):
-        for job in _from_result(ydl, entry, url):
-            yield replace(job, extra_info=extra_info)
+    if not popular:
+        yield from (job for _, job in islice(candidates, count))
+        return
+    pool = list(islice(candidates, max(count, POPULAR_POOL)))
+
+    def score(entry: dict[str, Any]) -> int:
+        # Places rather than values, since views would otherwise outweigh any runtime.
+        return sum(
+            (other.get(key) or 0) < (entry.get(key) or 0)
+            for key in ("view_count", "duration")
+            for other, _ in pool
+        )
+
+    # Sorting is stable, so the newer video wins a tie.
+    ranked = sorted(pool, key=lambda candidate: score(candidate[0]), reverse=True)
+    yield from (job for _, job in ranked[:count])
+
+
+def _is_watchable(entry: dict[str, Any]) -> bool:
+    """Leave out what would fail on every run and take the place of another video."""
+    return (
+        entry.get("availability") in (None, "public", "unlisted")
+        and entry.get("live_status") != "is_upcoming"
+    )
 
 
 def partial(output_dir: Path) -> list[Job]:

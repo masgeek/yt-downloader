@@ -88,3 +88,29 @@ def test_partial_finds_unfinished_videos(tmp_path):
         "partial_name": "002 - B [bbbbbbbbbbb]",
     }
     assert partial(tmp_path / "missing") == []
+
+
+def tab_of(*entries):
+    return FakeYDL({"tab": {"_type": "playlist", "channel": "Chan", "entries": list(entries)}})
+
+
+def test_latest_looks_past_unwanted_and_unavailable_videos():
+    ydl = tab_of(
+        entry("known"),
+        {**entry("members"), "availability": "subscriber_only"},
+        {**entry("soon"), "live_status": "is_upcoming"},
+        entry("new"),
+        entry("older"),
+    )
+    found = latest(ydl, "tab", 1, lambda job: job.url != "known")
+    assert [job.url for job in found] == ["new"]
+
+
+def test_latest_popular_prefers_views_and_runtime():
+    ydl = tab_of(
+        {**entry("newest"), "view_count": 5, "duration": 60},
+        {**entry("viewed"), "view_count": 900, "duration": 50},
+        {**entry("both"), "view_count": 800, "duration": 3000},
+        entry("unknown"),
+    )
+    assert [job.url for job in latest(ydl, "tab", 2, popular=True)] == ["both", "viewed"]

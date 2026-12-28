@@ -58,11 +58,14 @@ overall count above. Video and audio are fetched separately, so each has its own
 link. Add or remove channels there by `@handle` or channel ID. Videos from other channels, including
 those inside playlists, are left out and counted as "not allowed". The `blocked` list in the same file
 always wins over the allowed one, and videos with any of the `blocked_words` in the title are left
-out whatever the channel.
+out whatever the channel. `languages` limits downloads to videos in English; YouTube states
+no language for some songs, so words such as "canciones" are blocked in titles too.
 
 **Newest videos:** `ytd --latest 5` checks every allowed channel and downloads its five newest
-videos into a folder named after the channel, skipping any already downloaded. It covers each
-channel's Videos tab, not Shorts or live streams.
+videos that you have not downloaded yet, into a folder named after the channel. Once you have the
+newest ones, it moves on to older ones. It covers each channel's Videos tab, not Shorts or live
+streams. Add `--popular` to choose, from the 30 newest you do not have, those with the most views and
+longest runtimes.
 
 To do that every day, register a Windows scheduled task (run it again to change the time):
 
@@ -89,6 +92,13 @@ links, and only then looks at the links or channels. The channel and word rules 
 `.yt-downloader/history.db` in your home folder, with their title, link, original location and
 date. Recorded videos are skipped from then on, wherever you run the command and even if the
 file is moved, renamed or deleted. Use `--force` to download them again.
+
+**Copying to another device:** `ytd --copy-to E:\Videos` copies the finished videos in the output
+folder to a USB stick, card or drive, without downloading anything. Each device gets a video only once,
+even if you delete it there later or the drive letter changes. Reformatting the device makes it count as
+a new one. Add a link, `--file` or `--latest 5` to download first and then copy. `--force` copies
+everything again. Videos with a blocked word in the title are not copied. The device needs a drive
+letter, so phones connected by cable usually do not work.
 
 **Logs:** messages go to stderr, and each run also writes a detailed log to `.yt-downloader/logs`
 in your home folder. The log's path is shown if anything fails, and the latest 20 are kept. Add

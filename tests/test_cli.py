@@ -136,6 +136,7 @@ def test_crash_is_logged(monkeypatch, capsys, log_dir):
         'channels = ["@a"]\nblocked = "@b"',
         'channels = ["@a"]\nblocked_words = ["-"]',
         'channels = ["Ms Rachel"]',
+        'channels = ["@a"]\nlanguages = ["English"]',
         "x =",
     ],
 )
@@ -167,3 +168,32 @@ def test_latest_takes_no_urls(calls):
 def test_runs_without_stderr(calls, monkeypatch):
     monkeypatch.setattr("sys.stderr", None)
     assert cli.main(["URL"]) == 0
+
+
+@pytest.fixture
+def copies(monkeypatch, tmp_path):
+    copies = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "History", lambda path: None)  # Never the real one.
+    monkeypatch.setattr(cli, "copy_new", lambda *args, **kwargs: copies.append(args[1]) or 0)
+    return copies
+
+
+def test_copy_alone_downloads_nothing(calls, copies):
+    Path("urls.txt").write_text("FROM_FILE\n", encoding="utf-8")
+    assert cli.main(["--copy-to", "../device"]) == 0
+    assert copies == [Path("../device")]
+    assert not calls
+
+
+def test_copy_follows_requested_downloads(calls, copies):
+    assert cli.main(["--latest", "2", "--popular", "--copy-to", "../device"]) == 0
+    assert calls[0][1].popular
+    assert len(copies) == 1
+
+
+@pytest.mark.parametrize("argv", [["--popular"], ["--copy-to", "downloads/usb"]])
+def test_misused_options_are_rejected(calls, copies, argv):
+    with pytest.raises(SystemExit):
+        cli.main(argv)
+    assert not calls and not copies

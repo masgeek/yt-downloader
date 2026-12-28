@@ -61,7 +61,7 @@ def test_shipped_block_list():
         ("Fun with PEPPA-PIG!", True),
         ("Songs #peppapig_songs", True),
         ("Five Little Piggies", False),
-        ("Peppa Pigeon", False),
+        ("Pepper Pigeon", False),
         (None, False),
     ],
 )
@@ -77,6 +77,8 @@ def test_blocked_words_in_titles(title, blocked):
         ("Surprise Eggs Song", True),
         ("Spider-Man vs Hulk", True),
         ("Bath Song | CoComelon Nursery Rhymes", True),
+        ("Twinkle Twinkle Peppa's Lullaby | @PeppaPigOfficial", True),
+        ("Feliz Navidad Deseamos (Noodle & Amigos) | Canciones Infantiles", True),
         ("Itsy Bitsy Spider", False),
         ("Baby Shark | featuring Finny The Shark | Super Simple Songs", False),
         ("Go Away, Scary Monster!", False),
@@ -86,3 +88,12 @@ def test_blocked_words_in_titles(title, blocked):
 )
 def test_shipped_blocked_words(title, blocked):
     assert bool(load().blocked_word({"title": title})) is blocked
+
+
+@pytest.mark.parametrize(
+    ("language", "wrong"),
+    [("en", None), ("en-US", None), (None, None), ("es", "es"), ("es-419", "es-419")],
+)
+def test_only_the_shipped_language_is_allowed(language, wrong):
+    assert load().wrong_language({"language": language}) == wrong
+    assert load().allow({"uploader_id": "@msrachel", "language": language}) is (wrong is None)

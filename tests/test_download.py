@@ -372,6 +372,20 @@ def test_latest_limits_each_channel_and_skips_known_videos(server, tmp_path, mon
     assert [second._download(job) for job in jobs] == [None, None]
 
 
+def test_latest_looks_past_videos_in_the_history(tmp_path, monkeypatch):
+    ids = [letter * 11 for letter in "abcd"]
+
+    def tab(self, url, **kwargs):
+        entries = [{"_type": "url", "url": f"https://youtu.be/{id_}"} for id_ in ids]
+        return {"_type": "playlist", "channel": "Chan", "entries": entries}
+
+    monkeypatch.setattr(YoutubeDL, "extract_info", tab)
+    options = make_options(tmp_path, latest=2)
+    History(options.history_path).import_ids([f"youtube {ids[0]}", f"youtube {ids[2]}"])
+    found = Downloader(options, Display())._collect_jobs(["TAB"])
+    assert [job.key for job in found] == [ids[1], ids[3]]
+
+
 def test_refused_videos_are_looked_up_only_once(server, tmp_path, monkeypatch):
     job = Job(f"{server.base}/a.mp4", {"uploader_id": "@other"})
     monkeypatch.setattr(downloader, "expand", lambda ydl, url: [job])
@@ -437,3 +451,21 @@ def test_block_while_finishing_partial_files_stops_the_run(
     assert download([f"{server.base}/a.mp4"], make_options(tmp_path)) == 1
     assert not any("/a.mp4" in path for _, path, _ in server.requests)
     assert partial_file.stat().st_size == 1000
+
+
+def test_other_languages_are_refused_and_remembered(server, tmp_path, monkeypatch, capsys):
+    job = Job(f"{server.base}/a.mp4", {"uploader_id": "@a", "language": "es"})
+    monkeypatch.setattr(downloader, "expand", lambda ydl, url: [job])
+
+    def run(*languages):
+        server.requests.clear()
+        options = make_options(tmp_path, channels=Channels(["@a"], languages=languages))
+        assert Downloader(options, Display()).run(["URL"]) == 0
+        return len(server.requests)
+
+    assert run("en") > 0
+    assert "not allowed (language: es)" in capsys.readouterr().err
+    assert not videos(tmp_path)
+    assert run("en") == 0
+    run("en", "es")
+    assert len(videos(tmp_path)) == 1

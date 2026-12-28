@@ -27,6 +27,25 @@ CREATE TABLE IF NOT EXISTS refused (
 )
 """
 
+# Separate from "refused", so that databases from earlier versions need no change.
+_REFUSED_LANGUAGES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS refused_languages (
+    video_key TEXT PRIMARY KEY,
+    language TEXT NOT NULL
+)
+"""
+
+# What each device received, kept even after the files there are deleted.
+_COPIES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS copies (
+    device TEXT,  -- volume serial number
+    video_id TEXT,  -- as in downloads
+    path TEXT,
+    copied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (device, video_id)
+)
+"""
+
 
 class History:
     def __init__(self, path: Path) -> None:
@@ -35,6 +54,8 @@ class History:
         with self._connect() as connection:
             connection.execute(_SCHEMA)
             connection.execute(_REFUSED_SCHEMA)
+            connection.execute(_COPIES_SCHEMA)
+            connection.execute(_REFUSED_LANGUAGES_SCHEMA)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -65,11 +86,29 @@ class History:
                 [(video_id,) for video_id in video_ids],
             )
 
-    def refused_channels(self) -> dict[str, dict[str, Any]]:
-        """Return the channel fields of refused videos, by Job.key."""
+    def copied(self, device: str) -> set[str]:
         with self._connect() as connection:
-            rows = connection.execute("SELECT video_key, channel_id, uploader_id FROM refused")
-            return {key: {"channel_id": id_, "uploader_id": handle} for key, id_, handle in rows}
+            rows = connection.execute("SELECT video_id FROM copies WHERE device = ?", (device,))
+            return {row[0] for row in rows}
+
+    def add_copied(self, device: str, video_id: str, path: str) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO copies (device, video_id, path) VALUES (?, ?, ?)",
+                (device, video_id, path),
+            )
+
+    def refused(self) -> dict[str, dict[str, Any]]:
+        """Return the channel and language of refused videos, by Job.key."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT video_key, channel_id, uploader_id, language"
+                " FROM refused LEFT JOIN refused_languages USING (video_key)"
+            )
+            return {
+                key: {"channel_id": id_, "uploader_id": handle, "language": language}
+                for key, id_, handle, language in rows
+            }
 
     def add_refused(self, video_key: str, info: dict[str, Any]) -> None:
         with self._connect() as connection:
@@ -77,3 +116,8 @@ class History:
                 "INSERT OR REPLACE INTO refused VALUES (?, ?, ?)",
                 (video_key, info.get("channel_id"), info.get("uploader_id")),
             )
+            if info.get("language"):
+                connection.execute(
+                    "INSERT OR REPLACE INTO refused_languages VALUES (?, ?)",
+                    (video_key, info["language"]),
+                )
