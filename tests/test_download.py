@@ -12,8 +12,8 @@ import pytest
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError, PostProcessingError, locked_file
 
-from yt_downloader import downloader, logs
-from yt_downloader.channels import ChannelNotAllowed, Channels
+from yt_downloader import downloader, jobs, logs
+from yt_downloader.channels import Channels, NotAllowed
 from yt_downloader.display import Display
 from yt_downloader.downloader import (
     LEGACY_ARCHIVE_NAME,
@@ -335,7 +335,7 @@ def test_channel_is_checked_before_downloading(server, tmp_path, handle, allowed
     if allowed:
         Downloader(options, Display())._download(job)
     else:
-        with pytest.raises(ChannelNotAllowed):
+        with pytest.raises(NotAllowed):
             Downloader(options, Display())._download(job)
     assert bool(videos(tmp_path)) is allowed
     assert bool(History(options.history_path).video_ids()) is allowed
@@ -370,3 +370,70 @@ def test_latest_limits_each_channel_and_skips_known_videos(server, tmp_path, mon
     assert {video.parent.name for video in videos(tmp_path)} == {"Chan"}
     second = Downloader(options, Display())
     assert [second._download(job) for job in jobs] == [None, None]
+
+
+def test_refused_videos_are_looked_up_only_once(server, tmp_path, monkeypatch):
+    job = Job(f"{server.base}/a.mp4", {"uploader_id": "@other"})
+    monkeypatch.setattr(downloader, "expand", lambda ydl, url: [job])
+
+    def run(*allowed):
+        server.requests.clear()
+        options = make_options(tmp_path, channels=Channels(list(allowed)))
+        assert Downloader(options, Display()).run(["PLAYLIST"]) == 0
+        return len(server.requests)
+
+    assert run("@msrachel") > 0
+    assert run("@msrachel") == 0
+    assert run("@msrachel", "@other") > 0  # Allowed since then.
+    assert len(videos(tmp_path)) == 1
+
+
+def test_blocked_word_stops_a_video_from_an_allowed_channel(server, tmp_path, monkeypatch, capsys):
+    # The local server's videos are titled after their file name.
+    job = Job(f"{server.base}/Peppa-Pig.mp4", {"uploader_id": "@msrachel"})
+    monkeypatch.setattr(downloader, "expand", lambda ydl, url: [job])
+    options = make_options(tmp_path, channels=Channels(["@msrachel"], [], ["Peppa Pig"]))
+    assert Downloader(options, Display()).run(["URL"]) == 0
+    assert not videos(tmp_path)
+    assert "not allowed (blocked word: Peppa Pig)" in capsys.readouterr().err
+
+
+@pytest.fixture
+def partial_file(server, tmp_path, monkeypatch):
+    """An unfinished video whose name no longer matches its title."""
+    monkeypatch.setattr(jobs, "WATCH_URL", server.base + "/{}.mp4")
+    path = tmp_path / "Mix" / f"007 - 100% $HOME _ Old [{'p' * 11}].mp4.part"
+    path.parent.mkdir()
+    path.write_bytes(BODY[:1000])
+    return path
+
+
+def test_partial_files_are_finished_first(server, tmp_path, partial_file, capsys):
+    urls = [f"{server.base}/a.mp4", f"{server.base}/{'p' * 11}.mp4"]
+    assert download(urls, make_options(tmp_path, workers=1)) == 0
+    assert partial_file.with_suffix("").read_bytes() == BODY
+    assert not partial_file.exists()
+    paths = [path for _, path, _ in server.requests]
+    # Listing a URL also requests it, so only what came before the first one counts.
+    before = server.requests[: paths.index("/a.mp4")]
+    assert any(r and r.startswith("bytes=1000-") for _, _, r in before)
+    assert len(videos(tmp_path)) == 2
+    assert "2 downloaded, 0 skipped" in capsys.readouterr().err
+
+
+def test_partial_files_need_no_urls_but_obey_the_rules(server, tmp_path, partial_file):
+    options = make_options(tmp_path, channels=Channels(["@a"], [], ["old"]))
+    assert download([], options) == 0
+    assert not server.requests
+    assert partial_file.exists()
+    assert download([], make_options(tmp_path)) == 0
+    assert partial_file.with_suffix("").read_bytes() == BODY
+
+
+def test_block_while_finishing_partial_files_stops_the_run(
+    server, tmp_path, partial_file, monkeypatch
+):
+    monkeypatch.setattr(jobs, "WATCH_URL", server.base + "/blocked-{}.mp4")
+    assert download([f"{server.base}/a.mp4"], make_options(tmp_path)) == 1
+    assert not any("/a.mp4" in path for _, path, _ in server.requests)
+    assert partial_file.stat().st_size == 1000

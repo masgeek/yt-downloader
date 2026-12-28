@@ -53,15 +53,24 @@ def test_urls_txt_is_used_only_when_no_url_is_given(calls, tmp_path, monkeypatch
     assert [urls for urls, _ in calls] == [["FROM_FILE"], ["URL"]]
 
 
-def test_empty_urls_txt_is_rejected(calls, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("content", [None, "", "# https://youtu.be/aaaaaaaaaaa\n"])
+def test_no_links_is_not_an_error(calls, content, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    Path("urls.txt").write_text("# nothing yet\n", encoding="utf-8")
-    with pytest.raises(SystemExit):
-        cli.main([])
-    assert "contains no URLs" in capsys.readouterr().err
+    if content is not None:
+        Path("urls.txt").write_text(content, encoding="utf-8")
+    assert cli.main([]) == 0
+    assert "nothing to download" in capsys.readouterr().err
+    assert not calls
 
 
-@pytest.mark.parametrize("argv", [[], ["--file", "missing.txt"], ["URL", "-j", "0"]])
+def test_partial_files_are_finished_without_any_links(calls, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "partial_jobs", lambda options: ["a job"])
+    assert cli.main([]) == 0
+    assert [urls for urls, _ in calls] == [[]]
+
+
+@pytest.mark.parametrize("argv", [["--file", "missing.txt"], ["URL", "-j", "0"]])
 def test_invalid_input_is_rejected(calls, argv, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit):
@@ -118,7 +127,18 @@ def test_crash_is_logged(monkeypatch, capsys, log_dir):
     assert "ZeroDivisionError" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("content", [None, "", "channels = []", 'channels = ["Ms Rachel"]', "x ="])
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "",
+        "channels = []",
+        'channels = ["@a"]\nblocked = "@b"',
+        'channels = ["@a"]\nblocked_words = ["-"]',
+        'channels = ["Ms Rachel"]',
+        "x =",
+    ],
+)
 def test_nothing_downloads_without_a_valid_channel_list(calls, content, tmp_path, monkeypatch):
     path = tmp_path / "channels.toml"
     if content is not None:

@@ -1,4 +1,6 @@
-from yt_downloader.jobs import Job, expand, latest
+import os
+
+from yt_downloader.jobs import Job, expand, latest, partial
 
 VIDEO_A = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
 VIDEO_B = "https://www.youtube.com/watch?v=bbbbbbbbbbb"
@@ -36,11 +38,11 @@ def test_playlist_items_carry_playlist_details():
     assert jobs[0].extra_info["playlist_title"] == "Mix"
 
 
-def test_playlist_items_carry_their_channel():
-    video = {**entry(VIDEO_A), "uploader_id": "@msrachel", "channel_id": None}
+def test_playlist_items_carry_their_title_and_channel():
+    video = {**entry(VIDEO_A), "uploader_id": "@msrachel", "title": "Hi", "channel_id": None}
     playlist = {"_type": "playlist", "title": "Mix", "entries": [video]}
     (job,) = expand(FakeYDL({"list": playlist}), "list")
-    assert job.channel == {"uploader_id": "@msrachel"}
+    assert job.listed == {"title": "Hi", "uploader_id": "@msrachel"}
     assert job.extra_info["playlist_title"] == "Mix"
 
 
@@ -64,3 +66,25 @@ def test_latest_takes_the_first_videos_and_stops():
     assert [job.url for job in jobs] == [VIDEO_A, VIDEO_B]
     assert jobs[0].extra_info["playlist_title"] == "Chan"
     assert "playlist_index" not in jobs[0].extra_info
+
+
+def test_partial_finds_unfinished_videos(tmp_path):
+    names = [
+        "A [aaaaaaaaaaa].f399.mp4.part",
+        "A [aaaaaaaaaaa].f251.webm",
+        "Mix/002 - B [bbbbbbbbbbb].mp4.part-Frag3.part",
+        "Mix/C [ccccccccccc].f399.mp4",  # Downloaded but not merged.
+        "Mix/D [ddddddddddd].mkv",
+        "Mix/E [short].mp4.part",
+    ]
+    (tmp_path / "Mix").mkdir()
+    for age, name in enumerate(names):
+        (tmp_path / name).touch()
+        os.utime(tmp_path / name, (1000 - age, 1000 - age))
+    found = partial(tmp_path)
+    assert [job.key for job in found] == ["a" * 11, "b" * 11, "c" * 11]
+    assert found[1].extra_info == {
+        "partial_folder": "Mix",
+        "partial_name": "002 - B [bbbbbbbbbbb]",
+    }
+    assert partial(tmp_path / "missing") == []

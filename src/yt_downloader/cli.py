@@ -16,6 +16,7 @@ from yt_downloader.downloader import (
     DownloadOptions,
     download,
     has_ffmpeg,
+    partial_jobs,
 )
 from yt_downloader.logs import logger
 
@@ -114,25 +115,37 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def nothing_to_do(reason: str) -> int:
+    if sys.stderr:
+        logs.start_stderr()
+        logger.info("nothing to download: %s", reason)
+        logger.info("add links to %s, or use --latest 5 for the allowed channels", DEFAULT_URL_FILE)
+        logs.stop()
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     urls = list(args.urls)
     url_file = args.file
+    file_urls = []
+    no_urls = ""
     if args.latest and (urls or url_file):
         parser.error("--latest checks the allowed channels, so it takes no URL or --file")
     if not urls and not url_file and not args.latest:
         if not DEFAULT_URL_FILE.is_file():
-            parser.error(f"no URLs given; pass a URL, use --file or create {DEFAULT_URL_FILE}")
-        url_file = DEFAULT_URL_FILE
+            no_urls = f"there is no {DEFAULT_URL_FILE} in this folder"
+        else:
+            url_file = DEFAULT_URL_FILE
     if url_file:
         try:
             file_urls = read_batch_urls(url_file.open(encoding="utf-8"))
         except (OSError, UnicodeDecodeError) as error:
             parser.error(f"cannot read {url_file}: {error}")
         urls += file_urls
-    if not urls and not args.latest:
-        parser.error(f"{url_file} contains no URLs")
+        if not urls:
+            no_urls = f"{url_file} has no links"
     try:
         allowed_channels = channels.load(channels.DEFAULT_PATH)
     except (OSError, ValueError) as error:
@@ -149,6 +162,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         latest=args.latest,
         channels=allowed_channels,
     )
+    if no_urls and not partial_jobs(options):
+        return nothing_to_do(no_urls)
     if sys.stderr:  # None under pythonw.exe, which the daily task uses.
         logs.start_stderr(logging.DEBUG if args.verbose else logging.INFO)
     log_path = logs.start_file(logs.DEFAULT_DIR)

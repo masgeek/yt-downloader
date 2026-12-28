@@ -1,12 +1,22 @@
 """Expand URLs into single-video jobs, so playlist items can download in parallel."""
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from itertools import islice
+from pathlib import Path
 from typing import Any
 
 from yt_dlp import YoutubeDL
 from yt_dlp.extractor.youtube import YoutubeIE
+
+WATCH_URL = "https://www.youtube.com/watch?v={}"
+
+# What yt-dlp leaves behind, such as "Title [id].f399.mp4.part". A stream that finished but was
+# never merged has no ".part".
+_PARTIAL = re.compile(
+    r"(?P<name>(?P<title>.*) \[(?P<id>[\w-]{11})\])\.(?:.+\.part(?:-Frag\d+.*)?|f[^.]+\.\w+)"
+)
 
 
 @dataclass(frozen=True)
@@ -14,8 +24,8 @@ class Job:
     url: str
     # Playlist fields for the output template; yt-dlp only sets them when it walks a playlist.
     extra_info: dict[str, Any] = field(default_factory=dict)
-    # The channel fields YouTube listed with a playlist entry, if any.
-    channel: dict[str, Any] = field(default_factory=dict)
+    # The title and channel fields YouTube listed with a playlist entry, if any.
+    listed: dict[str, Any] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -46,6 +56,26 @@ def latest(ydl: YoutubeDL, url: str, count: int) -> Iterator[Job]:
             yield replace(job, extra_info=extra_info)
 
 
+def partial(output_dir: Path) -> list[Job]:
+    """Return a job per unfinished YouTube video in the folder, most recent first."""
+    found = []
+    for path in output_dir.rglob("*"):
+        match = _PARTIAL.fullmatch(path.name)
+        if match and path.is_file():
+            found.append((path.stat().st_mtime, path, match))
+    jobs: dict[str, Job] = {}
+    for _, path, match in sorted(found, key=lambda item: item[0], reverse=True):
+        folder = path.parent.relative_to(output_dir)
+        # The exact name, because the title or the place in the playlist may have changed.
+        extra_info = {
+            "partial_folder": "" if folder == Path() else folder.as_posix(),
+            "partial_name": match["name"],
+        }
+        job = Job(WATCH_URL.format(match["id"]), extra_info, {"title": match["title"]})
+        jobs.setdefault(job.key, job)
+    return list(jobs.values())
+
+
 def _from_result(ydl: YoutubeDL, result: dict[str, Any], url: str) -> Iterator[Job]:
     kind = result.get("_type", "video")
     if kind in ("playlist", "multi_video"):
@@ -66,8 +96,9 @@ def _from_result(ydl: YoutubeDL, result: dict[str, Any], url: str) -> Iterator[J
         if _may_be_playlist(result):
             yield from expand(ydl, result["url"], result.get("ie_key"))
         else:
-            channel = {key: result[key] for key in ("channel_id", "uploader_id") if result.get(key)}
-            yield Job(result["url"], channel=channel)
+            keys = ("title", "channel_id", "uploader_id")
+            listed = {key: result[key] for key in keys if result.get(key)}
+            yield Job(result["url"], listed=listed)
     else:
         yield Job(result.get("webpage_url") or url)
 

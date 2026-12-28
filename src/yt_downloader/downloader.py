@@ -17,10 +17,10 @@ from yt_dlp.utils import (
 )
 
 from yt_downloader import history
-from yt_downloader.channels import ChannelNotAllowed, Channels
+from yt_downloader.channels import Channels, NotAllowed
 from yt_downloader.display import Display
 from yt_downloader.history import History
-from yt_downloader.jobs import Job, expand, latest
+from yt_downloader.jobs import Job, expand, latest, partial
 from yt_downloader.logs import logger
 
 # Windows rejects longer paths unless long path support is switched on.
@@ -36,6 +36,8 @@ DEFAULT_MAX_HEIGHT = 1080
 DEFAULT_WORKERS = 3
 DEFAULT_PAUSE = 5.0
 REQUEST_PAUSE = 1.0
+# Continues a partial file under the name it already has.
+PARTIAL_TEMPLATE = "./%(partial_folder)s/%(partial_name)s.%(ext)s"
 # Errors that mean YouTube is refusing this connection, not just one video.
 BLOCK_SIGNS = ("http error 429", "not a bot", "rate-limited")
 
@@ -113,6 +115,16 @@ def build_ydl_options(options: DownloadOptions, *, ffmpeg: bool) -> dict[str, An
     return ydl_options
 
 
+def partial_jobs(options: DownloadOptions) -> list[Job]:
+    """Return the unfinished videos to complete. None with --force, which starts over."""
+    jobs = [] if options.force else partial(options.output_dir)
+    if not jobs:
+        return []
+    # A leftover file of a video that was finished another way needs nothing.
+    finished = History(options.history_path).video_ids()
+    return [job for job in jobs if f"youtube {job.key}" not in finished]
+
+
 class Downloader:
     def __init__(self, options: DownloadOptions, display: Display) -> None:
         self._options = options
@@ -152,18 +164,18 @@ class Downloader:
         return 1 if self._counts["failed"] else 0
 
     def _run(self, urls: list[str]) -> None:
-        jobs = self._collect_jobs(urls)
-        total = len(jobs) + sum(self._counts.values())
         # Not a "with" block: that would wait for running downloads before cancelling them.
         executor = ThreadPoolExecutor(self._options.workers, thread_name_prefix="download")
         try:
-            pending = {executor.submit(self._download, job): job for job in jobs}
-            while pending and not self._blocked:
-                self._display.overall(sum(self._counts.values()), total)
-                # The timeout keeps Ctrl+C responsive on Windows.
-                done, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
-                for future in done:
-                    self._report(pending.pop(future), future)
+            # Finished before the URLs are even listed, which may itself get this run blocked.
+            unfinished = self._allowed_partial_jobs()
+            if unfinished:
+                logger.info("finishing %d partial downloads first", len(unfinished))
+                self._run_jobs(executor, unfinished)
+            if not self._blocked:
+                tried = {job.key for job in unfinished}
+                jobs = [job for job in self._collect_jobs(urls) if job.key not in tried]
+                self._run_jobs(executor, jobs)
         except KeyboardInterrupt:
             self._cancelled.set()
             logger.warning("Stopping; run the same command again to resume.")
@@ -177,19 +189,46 @@ class Downloader:
                 )
             executor.shutdown(cancel_futures=True)
 
+    def _run_jobs(self, executor: ThreadPoolExecutor, jobs: list[Job]) -> None:
+        total = len(jobs) + sum(self._counts.values())
+        pending = {} if self._blocked else {executor.submit(self._download, j): j for j in jobs}
+        while pending and not self._blocked:
+            self._display.overall(sum(self._counts.values()), total)
+            # The timeout keeps Ctrl+C responsive on Windows.
+            done, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+            for future in done:
+                self._report(pending.pop(future), future)
+
+    def _allowed_partial_jobs(self) -> list[Job]:
+        jobs = partial_jobs(self._options)
+        channels = self._options.channels
+        if not channels:
+            return jobs
+        refused = self._history.refused_channels()
+        allowed = []
+        for job in jobs:
+            if channels.rule_out({**refused.get(job.key, {}), **job.listed}):
+                logger.info("partial file left as it is, not allowed: %s", job.listed["title"])
+            else:
+                allowed.append(job)
+        return allowed
+
     def _collect_jobs(self, urls: list[str]) -> list[Job]:
         # Keyed by video: two threads must never write the same file.
         jobs: dict[str, Job] = {}
         ruled_out: set[str] = set()
         channels = self._options.channels
+        refused = self._history.refused_channels()
         with YoutubeDL(self._ydl_options) as ydl:
             for url in urls:
                 try:
                     count = self._options.latest
                     for job in latest(ydl, url, count) if count else expand(ydl, url):
-                        if channels and channels.rule_out(job.channel):
+                        # Checked again rather than trusted, since the lists may have changed.
+                        listed = {**refused.get(job.key, {}), **job.listed}
+                        if channels and channels.rule_out(listed):
                             ruled_out.add(job.key)
-                            logger.debug("channel not allowed: %s %s", job.url, job.channel)
+                            logger.debug("not allowed: %s %s", job.url, listed)
                         else:
                             jobs.setdefault(job.key, job)
                 except YoutubeDLError as error:
@@ -198,25 +237,29 @@ class Downloader:
                         break
         if ruled_out:
             self._counts["not allowed"] += len(ruled_out)
-            logger.info("left out %d videos from channels not on the list", len(ruled_out))
+            logger.info("left out %d videos that are not allowed", len(ruled_out))
         return list(jobs.values())
 
     def _download(self, job: Job) -> dict[str, Any] | None:
         """Runs in a worker thread. Returns None if the video was already downloaded."""
         if not self._is_known(job):
             self._pause()
-        logger.debug("starting %s %s", job.url, job.extra_info)
+        logger.debug("starting %s %s %s", job.url, job.extra_info, job.listed)
         parts: set[Path] = set()
         merging = False
-        rejected_channel: str | None = None
+        refusal: str | None = None
 
-        def match_channel(info: dict[str, Any], *, incomplete: bool) -> str | None:
-            nonlocal rejected_channel
+        def match_rules(info: dict[str, Any], *, incomplete: bool) -> str | None:
+            nonlocal refusal
             channels = self._options.channels
             if channels is None or channels.allow(info):
                 return None
-            rejected_channel = info.get("channel") or info.get("uploader_id") or "unknown channel"
-            return f"channel not allowed: {rejected_channel}"
+            self._history.add_refused(job.key, info)
+            if word := channels.blocked_word(info):
+                refusal = f"blocked word: {word}"
+            else:
+                refusal = info.get("channel") or info.get("uploader_id") or "unknown channel"
+            return f"not allowed: {refusal}"
 
         def on_progress(progress: dict[str, Any]) -> None:
             if self._cancelled.is_set():
@@ -233,10 +276,14 @@ class Downloader:
                 self._display.processing(job.key)
 
         playlist = job.extra_info.get("playlist_title") or job.extra_info.get("playlist_id") or ""
+        if "partial_name" in job.extra_info:
+            template = PARTIAL_TEMPLATE
+        else:
+            template = output_template(self._options.output_dir, playlist)
         ydl_options = {
             **self._ydl_options,
-            "outtmpl": {"default": output_template(self._options.output_dir, playlist)},
-            "match_filter": match_channel,
+            "outtmpl": {"default": template},
+            "match_filter": match_rules,
             "progress_hooks": [on_progress],
             "postprocessor_hooks": [on_postprocess],
             # yt-dlp skips videos in this set, and adds each one it completes.
@@ -259,8 +306,8 @@ class Downloader:
                 completed = ydl.archive - self._known_ids
         finally:
             self._display.finish(job.key)
-        if rejected_channel:
-            raise ChannelNotAllowed(rejected_channel)
+        if refusal:
+            raise NotAllowed(refusal)
         # Outside YouTube, yt-dlp returns info even for videos it skipped.
         if not info or not completed:
             return None
@@ -286,9 +333,9 @@ class Downloader:
     def _report(self, job: Job, future: Future) -> None:
         try:
             info = future.result()
-        except ChannelNotAllowed as error:
+        except NotAllowed as error:
             self._counts["not allowed"] += 1
-            logger.info("channel not allowed (%s): %s", error, job.url)
+            logger.info("not allowed (%s): %s", error, job.url)
             return
         except Exception as error:  # One bad video must not stop the others.
             self._fail(job.url, error)

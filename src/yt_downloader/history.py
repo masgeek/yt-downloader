@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 DEFAULT_PATH = Path.home() / ".yt-downloader" / "history.db"
 
@@ -17,6 +18,15 @@ CREATE TABLE IF NOT EXISTS downloads (
 )
 """
 
+# Channels of videos that were looked up and refused, so that they need no second look.
+_REFUSED_SCHEMA = """
+CREATE TABLE IF NOT EXISTS refused (
+    video_key TEXT PRIMARY KEY,  -- Job.key
+    channel_id TEXT,
+    uploader_id TEXT  -- the @handle
+)
+"""
+
 
 class History:
     def __init__(self, path: Path) -> None:
@@ -24,6 +34,7 @@ class History:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.execute(_SCHEMA)
+            connection.execute(_REFUSED_SCHEMA)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -52,4 +63,17 @@ class History:
             connection.executemany(
                 "INSERT OR IGNORE INTO downloads (video_id) VALUES (?)",
                 [(video_id,) for video_id in video_ids],
+            )
+
+    def refused_channels(self) -> dict[str, dict[str, Any]]:
+        """Return the channel fields of refused videos, by Job.key."""
+        with self._connect() as connection:
+            rows = connection.execute("SELECT video_key, channel_id, uploader_id FROM refused")
+            return {key: {"channel_id": id_, "uploader_id": handle} for key, id_, handle in rows}
+
+    def add_refused(self, video_key: str, info: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO refused VALUES (?, ?, ?)",
+                (video_key, info.get("channel_id"), info.get("uploader_id")),
             )

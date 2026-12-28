@@ -31,7 +31,8 @@ ytd --file talks.txt -j 5    # another file, 5 videos at a time
 ytd URL -o D:\Videos         # choose the output folder
 ```
 
-`urls.txt` and `downloads/` are looked up in the folder you run the command from. A URL file
+`urls.txt` and `downloads/` are looked up in the folder you run the command from. With no links,
+`ytd` only finishes partial files, if there are any. A URL file
 holds one video or playlist URL per line. Blank lines and `#` comments are ignored:
 
 ```
@@ -55,7 +56,9 @@ overall count above. Video and audio are fetched separately, so each has its own
 **Allowed channels:** only videos from the channels in
 [`src/yt_downloader/channels.toml`](src/yt_downloader/channels.toml) are downloaded, whatever the
 link. Add or remove channels there by `@handle` or channel ID. Videos from other channels, including
-those inside playlists, are left out and counted as "not allowed".
+those inside playlists, are left out and counted as "not allowed". The `blocked` list in the same file
+always wins over the allowed one, and videos with any of the `blocked_words` in the title are left
+out whatever the channel.
 
 **Newest videos:** `ytd --latest 5` checks every allowed channel and downloads its five newest
 videos into a folder named after the channel, skipping any already downloaded. It covers each
@@ -77,6 +80,10 @@ no quality loss. Without ffmpeg, files keep the format YouTube provides.
 
 **Resuming:** press Ctrl+C to stop, then run the same command again. Partial files continue
 where they left off.
+
+Every run first finishes the partial YouTube videos in the output folder, even if they are no longer in your
+links, and only then looks at the links or channels. The channel and word rules still apply to them.
+`--force` skips this step.
 
 **No duplicates:** finished videos are recorded in a SQLite database,
 `.yt-downloader/history.db` in your home folder, with their title, link, original location and

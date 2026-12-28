@@ -38,3 +38,51 @@ def test_urls_open_the_videos_tab():
         "https://www.youtube.com/@MsRachel/videos",
         f"https://www.youtube.com/channel/{ID}/videos",
     ]
+
+
+def test_blocked_channels_win_and_need_only_one_detail():
+    channels = Channels(["@msrachel", "@Both"], ["@both", ID])
+    assert not channels.allow({"uploader_id": "@Both"})
+    assert not channels.allow({"uploader_id": "@msrachel", "channel_id": ID})
+    assert channels.allow({"uploader_id": "@msrachel"})
+    assert channels.rule_out({"channel_id": ID})
+    assert channels.urls == ["https://www.youtube.com/@msrachel/videos"]
+
+
+def test_shipped_block_list():
+    assert load().rule_out({"uploader_id": "@tolitöne"})
+    assert load().rule_out({"channel_id": "UCUlRiJpaVrIxjyV8t2JWyMg"})
+
+
+@pytest.mark.parametrize(
+    ("title", "blocked"),
+    [
+        ("Peppa Pig Full Episodes", True),
+        ("Fun with PEPPA-PIG!", True),
+        ("Songs #peppapig_songs", True),
+        ("Five Little Piggies", False),
+        ("Peppa Pigeon", False),
+        (None, False),
+    ],
+)
+def test_blocked_words_in_titles(title, blocked):
+    info = {"uploader_id": "@msrachel", "title": title}
+    assert load().allow(info) is not blocked
+    assert load().rule_out(info) is blocked
+
+
+@pytest.mark.parametrize(
+    ("title", "blocked"),
+    [
+        ("Surprise Eggs Song", True),
+        ("Spider-Man vs Hulk", True),
+        ("Bath Song | CoComelon Nursery Rhymes", True),
+        ("Itsy Bitsy Spider", False),
+        ("Baby Shark | featuring Finny The Shark | Super Simple Songs", False),
+        ("Go Away, Scary Monster!", False),
+        ("Learn Colors with Crayon Surprises", False),
+        ("Trick Or Treat? | Halloween Kids Song", False),
+    ],
+)
+def test_shipped_blocked_words(title, blocked):
+    assert bool(load().blocked_word({"title": title})) is blocked

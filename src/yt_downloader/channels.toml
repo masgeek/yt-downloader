@@ -12,3 +12,40 @@ channels = [
     "@CarlsCarWash",        # Carl's Car Wash
     "@NoodleAndPals",       # Noodle & Pals
 ]
+
+# Videos from these channels are never downloaded, even if the channel is also listed above.
+# Give both the @handle and the ID: YouTube's playlists do not always show the handle.
+blocked = [
+    "@ToliTöne", "UCUlRiJpaVrIxjyV8t2JWyMg",  # ToliTöne Kinderlieder
+]
+
+# Videos with any of these words or phrases in the title are never downloaded, whatever the channel.
+# Capitals, spaces and punctuation do not matter: "Peppa Pig" also blocks "PEPPA-PIG" and "#peppapig".
+blocked_words = [
+    "Peppa Pig",
+
+    # Likely to overstimulate a 2-year-old: hype, speed and noise
+    "crazy", "insane", "extreme", "epic", "hyper", "chaos", "madness",
+    "challenge", "challenges", "prank", "pranks", "try not to laugh",
+    "sped up", "speed up", "fast version", "super fast", "faster and faster", "nightcore",
+    "remix", "rave", "EDM", "dubstep", "phonk", "bass boosted",
+    "loud", "screaming", "explosion", "explosions", "strobe", "flashing lights",
+
+    # CoComelon and similar fast-cut nursery rhyme brands
+    "CoComelon", "Coco Melon", "Little Baby Bum", "Little Angel", "BabyBus", "Baby Bus",
+    "ChuChu TV", "LooLoo Kids", "Super JoJo", "Bebefinn", "Pinkfong",
+
+    # Toy and surprise videos, made of quick rewards
+    "surprise egg", "surprise eggs", "surprise toy", "surprise toys", "kinder surprise",
+    "mystery box", "blind bag", "blind bags", "unboxing", "toy review", "slime", "ASMR",
+    "oddly satisfying",
+
+    # Frightening or violent
+    "horror", "zombie", "zombies", "creepy", "nightmare", "jumpscare", "jump scare",
+    "fight", "fighting", "battle",
+
+    # Fast-paced games, memes and characters for older children
+    "brainrot", "skibidi", "huggy wuggy", "poppy playtime", "siren head", "FNAF",
+    "five nights at freddy's", "among us", "roblox", "minecraft", "fortnite",
+    "superhero", "superheroes", "spiderman", "hulk",
+]
