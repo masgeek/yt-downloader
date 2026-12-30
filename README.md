@@ -15,11 +15,14 @@ Only download content you have the right to download.
 
 ```
 poetry install
-scoop shim add ytd (Resolve-Path .venv\Scripts\python.exe).Path '--' -m yt_downloader   # PowerShell, once
+.venv\Scripts\activate.ps1     # PowerShell, once per terminal
 ```
 
-The shim makes `ytd` available in every shell, without `poetry run`. Without Scoop, use
-`poetry run yt-downloader` instead of `ytd`.
+Poetry installs `ytd` in the project's virtual environment, so it works once that is activated. Without
+activating, use `poetry run ytd`.
+
+Links that contain `&` need double quotes inside single quotes, or everything after the `&` is lost:
+`ytd '"https://www.youtube.com/watch?v=ID&list=ID"'`. In `urls.txt` they need no quotes.
 
 ```
 ytd                          # everything in urls.txt, up to 1080p, into downloads/

@@ -17,7 +17,7 @@ poetry run ruff check .
 poetry run ruff format .
 ```
 
-On the developer's machine `ytd` is a Scoop shim for `.venv/Scripts/python.exe -m yt_downloader`. It avoids Poetry's `.cmd` launcher, which breaks on `&` in URLs. The install is editable, so it always runs the working copy.
+`ytd` is the same command as `yt-downloader`, both defined in `[project.scripts]` and available in the activated virtualenv. Poetry's `.cmd` launchers cut URLs at `&` unless they are double-quoted inside single quotes; `python -m yt_downloader` avoids that. The install is editable, so it always runs the working copy.
 
 If YouTube extraction breaks, try `poetry update yt-dlp` before changing code: YouTube changes often and yt-dlp releases follow.
 
