@@ -8,6 +8,7 @@ dependencies = ["yt-dlp[default] (>=2026.12.12,<2027.0.0)", "rich (>=15.0.0,<16.
 
 [project.scripts]
 yt-downloader = "yt_downloader.cli:main"
+ytd = "yt_downloader.cli:main"
 
 [tool.poetry]
 packages = [{ include = "yt_downloader", from = "src" }]
