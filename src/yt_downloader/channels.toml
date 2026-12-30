@@ -11,6 +11,7 @@ channels = [
     "@CarlsCarWash",        # Carl's Car Wash
     "@NoodleAndPals",       # Noodle & Pals
     "@FirstToons",          # Watch all the best car cartoons for kids and learning video
+    "@funforkidstv-nurseryrhymes"
 ]
 
 # Only videos spoken or sung in these languages are downloaded. YouTube does not state a language for
